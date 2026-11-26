@@ -70,6 +70,16 @@ Every edit goes through the same validation as Claude's tools. A move into a tak
 
 Your edits are logged. The next tool call Claude makes tells it there are edits to look at, and `get_user_edits` lists them.
 
+## Browser bench and showcase
+
+GitHub Pages publishes the viewer at `/bench/` next to the project page, running standalone: the page runs the model itself, so edits, checks, undo, net tracing and Route power all work without a server. Nothing is saved, but you can export a PNG cart or JSON, or copy a share link that contains the whole circuit. Drop a `.bb.png` or `.bb.json` onto it to open it.
+
+The finished circuits live in a separate repo, [breadboard-showcase](https://github.com/stephenwil/breadboard-showcase), which holds the gallery, its `carts.json` and the designs. Its "Open in bench" links point here, with `?catalog=<its carts.json>&cart=<a design>`. The bench then shows a picker for the showcase circuits and a link back to the gallery. Both sites are on `stephenwil.github.io`, so the bench can fetch the carts.
+
+The bench loads, in order: a `#cart=<base64url>` share link, a cart handed over by the gallery (`?dropped=1`), a blank board (`?blank=1`), the `?cart=<url>` design, then the catalog's first circuit.
+
+The viewer and model exist once, in `public/index.html` and `src/`. `scripts/build-site.mjs` assembles the Pages site in `_site/`, copying the viewer to `bench/index.html` and `src/model.js` and `src/cart.js` to `bench/lib/`. When the MCP server serves the viewer it marks the page with `<body data-server>`; without that mark, or with `?standalone=1`, the viewer runs standalone. `npm run site` builds `_site/` and serves it on port 8765, bound to all interfaces.
+
 ## Tools
 
 | Tool | Purpose |

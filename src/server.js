@@ -176,8 +176,10 @@ function userOp(op) {
 }
 
 // ---------- browser viewer ----------
-const html = fs.readFileSync(new URL('../public/index.html', import.meta.url));
-const cartJs = fs.readFileSync(new URL('./cart.js', import.meta.url));
+// data-server tells the viewer it has this server behind it; without it (the static showcase) it runs standalone.
+const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').replace('<body>', '<body data-server>');
+// The viewer imports these as ./lib/*.js, the same paths the static showcase build uses (scripts/build-site.mjs).
+const libJs = { '/lib/cart.js': fs.readFileSync(new URL('./cart.js', import.meta.url)), '/lib/model.js': fs.readFileSync(new URL('./model.js', import.meta.url)) };
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const json = (code, v) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(v)); };
@@ -185,9 +187,9 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     return res.end(html);
   }
-  if (req.method === 'GET' && url.pathname === '/cart.js') {
+  if (req.method === 'GET' && libJs[url.pathname]) {
     res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
-    return res.end(cartJs);
+    return res.end(libJs[url.pathname]);
   }
   if (req.method === 'GET' && url.pathname === '/api/state') return json(200, view());
   if (req.method === 'GET' && url.pathname === '/api/designs') return json(200, { folder: DESIGNS_DIR, designs: store.listDesigns(DESIGNS_DIR) });

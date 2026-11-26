@@ -265,9 +265,12 @@ test('MCP server exposes render_preview, set_wire_color, remove_wires, get_nets 
     assert.equal(openRes.ok, true);
     assert.equal(openRes.result.name, 'Agent Test');
 
-    const cartJsRes = await fetch(`http://127.0.0.1:${s.port}/cart.js`);
+    const cartJsRes = await fetch(`http://127.0.0.1:${s.port}/lib/cart.js`);
     assert.equal(cartJsRes.status, 200);
     assert.match(await cartJsRes.text(), /parseCartBytes/);
+    const modelJsRes = await fetch(`http://127.0.0.1:${s.port}/lib/model.js`);
+    assert.equal(modelJsRes.status, 200);
+    assert.match(await modelJsRes.text(), /export function buildView/);
   } finally {
     if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
     await s.stop();
