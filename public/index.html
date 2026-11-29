@@ -57,16 +57,44 @@ h2{font-size:.8rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
 label.prop{display:flex;gap:8px;align-items:center;font-size:.92rem}
 select{font:inherit;font-size:.9rem;padding:4px 8px;border-radius:8px;border:1px solid var(--panel-line);background:var(--mat);color:var(--ink)}
-.toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,10px);max-width:min(92vw,560px);background:var(--ink);color:var(--panel);padding:10px 16px;border-radius:10px;font-size:.93rem;line-height:1.4;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s}
+.toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,10px);max-width:min(92vw,560px);background:var(--ink);color:var(--panel);padding:10px 16px;border-radius:10px;font-size:.93rem;line-height:1.4;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;z-index:20}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 kbd{font-family:inherit;font-size:.8rem;border:1px solid var(--panel-line);border-radius:4px;padding:0 4px}
+.header-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
+.header-tools select{max-width:220px;background:var(--panel)}
+.live{margin-left:6px;font-size:.88rem;color:var(--ink-soft);display:flex;align-items:center;gap:6px}
+.drop-overlay{position:fixed;inset:0;background:rgba(20,32,33,.72);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;z-index:50;pointer-events:none}
+.drop-overlay[hidden]{display:none}
+.drop-box{background:var(--panel);color:var(--ink);border:2px dashed var(--copper);border-radius:16px;padding:28px 36px;text-align:center;box-shadow:0 18px 40px rgba(0,0,0,.28)}
+.drop-box h2{font-size:1.1rem;letter-spacing:.02em;text-transform:none;color:var(--ink);margin:0 0 6px}
+.drop-box p{margin:0;color:var(--ink-soft);font-size:.95rem}
+body:not(.standalone) .standalone-only, body.standalone .server-only{display:none!important}
+a.btn{text-decoration:none}
 </style>
 </head>
 <body>
+<div class="drop-overlay" id="drop-overlay" hidden>
+  <div class="drop-box">
+    <h2>Drop a circuit cart (.json or .bb.png)</h2>
+    <p>Loads straight onto the bench (undoable with Ctrl/Cmd+Z)</p>
+  </div>
+</div>
 <header>
+  <a class="btn standalone-only" id="back-link" href="./index.html" hidden>← Showcase</a>
   <h1 id="title">Breadboard Bench</h1>
   <span class="meta" id="meta"></span>
-  <span class="live" id="live"><span class="dot"></span><span id="live-text">Connecting</span></span>
+  <div class="header-tools">
+    <select class="server-only" id="design-select" aria-label="Open saved design" title="Switch to a saved design"></select>
+    <button class="btn server-only" id="save-design" title="Save current design to your designs folder">Save</button>
+    <select class="standalone-only" id="cart-select" aria-label="Open a showcase circuit" title="Switch to a showcase circuit" hidden></select>
+    <button class="btn standalone-only" id="new-board" title="Start a blank breadboard">New board</button>
+    <button class="btn" id="load-cart" title="Load a .json, .bb.json, or .bb.png circuit cart">Load cart…</button>
+    <input type="file" id="cart-file" accept=".json,.bb.json,.png,.bb.png,application/json,image/png" hidden>
+    <button class="btn standalone-only" id="share-link" title="Copy a link that contains this circuit">Share link</button>
+    <button class="btn" id="export-png" title="Download a .bb.png picture cart (PNG preview with embedded design JSON)">PNG cart</button>
+    <button class="btn" id="export-json" title="Download the current design as .bb.json">JSON</button>
+    <span class="live server-only" id="live"><span class="dot"></span><span id="live-text">Connecting</span></span>
+  </div>
 </header>
 <div class="toolbar">
   <button class="btn" id="t-select" aria-pressed="true">Select</button>
@@ -81,14 +109,14 @@ kbd{font-family:inherit;font-size:.8rem;border:1px solid var(--panel-line);borde
   <button class="btn" id="tidy" aria-pressed="false" title="Draw wires with 90° bends instead of curves">Tidy wires</button>
   <span id="boardcolours" style="display:flex;gap:6px" role="group" aria-label="Board colour"></span>
   <button class="btn" id="route-power" title="Wire every ground and supply pin to a rail of the right voltage">Route power</button>
-  <span class="hint" id="hint">Drag parts and wire ends to move them. <kbd>R</kbd> rotates, <kbd>Del</kbd> removes.</span>
+  <span class="hint" id="hint">Drag parts, wire ends, or drop a .json/.bb.png cart. <kbd>R</kbd> rotates, <kbd>Del</kbd> removes.</span>
 </div>
 <div class="boardwrap">
   <svg id="board" role="img" aria-label="Breadboard layout">
     <defs><filter id="glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="3"/></filter></defs>
     <g id="L-board"></g><g id="L-zone"></g><g id="L-body"></g><g id="L-wires"></g><g id="L-pins"></g><g id="L-hl"></g><g id="L-ui"></g>
   </svg>
-  <div class="empty" id="empty" hidden><span>Waiting for a design. Ask Claude to lay out a circuit.</span></div>
+  <div class="empty" id="empty" hidden><span>Waiting for a design. Ask Claude to lay out a circuit, or drop a .json / .bb.png cart here.</span></div>
 </div>
 <main>
   <section><h2 id="checks-title">Checks</h2><ul class="checks" id="checks"></ul></section>
@@ -154,6 +182,18 @@ function drawBoards(){
 }
 
 // ---------- parts ----------
+// Resistor colour bands, matching src/render.js.
+const EIA_DIGIT = ['#1C1C1C', '#7B431E', '#CC2929', '#E67E22', '#E8C61E', '#2E9E46', '#2B6CB0', '#7D3FB8', '#7F8C8D', '#F4F4F0'];
+function resistorBands(ohms){
+  const n = Number(ohms);
+  if (!(n > 0)) return ['#7B431E', '#1C1C1C', '#E67E22', '#D4AF37'];
+  let val = n, mult = 0;
+  while (val >= 100){ val /= 10; mult++; }
+  while (val < 10 && mult > -2){ val *= 10; mult--; }
+  const r = Math.round(val), d1 = Math.min(9, Math.max(0, Math.floor(r / 10))), d2 = Math.min(9, Math.max(0, r % 10));
+  const m = mult === -1 ? '#D4AF37' : mult === -2 ? '#C0C0C0' : (EIA_DIGIT[Math.min(9, Math.max(0, mult))] || '#7B431E');
+  return [EIA_DIGIT[d1], EIA_DIGIT[d2], m, '#D4AF37'];
+}
 const txt = (x, y, s, fill, size, extra = '') => `<text x="${x}" y="${y}" fill="${fill}" font-size="${size}" font-weight="600" text-anchor="middle" dominant-baseline="central" font-family="Barlow Semi Condensed,Barlow,system-ui,sans-serif" ${extra}>${esc(s)}</text>`;
 function partSVG(p){
   const isSel = sel && sel.type === 'part' && sel.id === p.id;
@@ -172,7 +212,7 @@ function partSVG(p){
       s += txt(tx, cy - 8, p.id, '#E8ECF2', 15) + txt(tx, cy + 12, `power: ${p.props.power}`, '#A9B1BD', 10);
       for (const pin of p.pins){ const q = holeXY.get(pin.hole), dy = q.y < cy ? 1 : -1; s += txt(q.x, q.y + dy * 11, pin.label, pin.role === 'nc' ? '#6B7280' : '#CDD3DC', 7); }
     } else if (p.kind === 'single-header'){
-      const fill = p.short === 'OLED' ? '#1C2E4A' : '#4E2A80';
+      const fill = p.short === 'OLED' ? '#1C2E4A' : p.short === 'GPS' ? '#1E5B53' : '#4E2A80';
       s += `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="4" fill="${fill}" stroke="rgba(0,0,0,.4)"/>`;
       const q0 = holeXY.get(p.pins[0].hole), up = q0.y > cy;
       s += txt(cx, up ? y0 + 9 : y1 - 9, `${p.id} ${p.short}`, '#EEF0FA', 9.5);
@@ -191,7 +231,11 @@ function partSVG(p){
     s += `<g transform="translate(${mx} ${my}) rotate(${ang})">`;
     if (isSel) s += `<rect x="-17" y="-11" width="34" height="22" rx="7" fill="none" stroke="#B8652A" stroke-width="2" stroke-dasharray="5 4"/>`;
     if (p.type === 'led') s += `<circle r="7.5" fill="${LED_FILL[p.props.color] || '#D8322B'}" stroke="rgba(0,0,0,.35)"/><line x1="5.8" y1="-4.6" x2="5.8" y2="4.6" stroke="rgba(0,0,0,.45)" stroke-width="1.5"/><ellipse cx="-2.3" cy="-2.8" rx="2.3" ry="1.5" fill="#fff" opacity=".5"/>`;
-    else s += `<rect x="-13" y="-5" width="26" height="10" rx="5" fill="#D6C29A" stroke="rgba(0,0,0,.25)"/>`;
+    else {
+      s += `<rect x="-13" y="-5" width="26" height="10" rx="5" fill="#D6C29A" stroke="rgba(0,0,0,.25)"/>`;
+      const bands = resistorBands(p.props.ohms);
+      [-9, -4.5, 0, 6.5].forEach((bx, i) => { s += `<rect x="${bx}" y="-4.6" width="${i === 3 ? 2.2 : 2.5}" height="9.2" fill="${bands[i]}"/>`; });
+    }
     s += `<rect x="-15" y="-10" width="30" height="20" fill="#000" fill-opacity="0"/></g>`;
   }
   return s + '</g>';
@@ -311,7 +355,9 @@ function highlight(t){
 // ---------- editing ----------
 let toastTimer;
 function toast(m){ const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 4500); }
-async function op(body){ // resolves to the server's result object, or false on failure
+let local = null; // set in standalone mode, where edits run in the page instead of on the server
+async function op(body){ // resolves to the result object, or false on failure
+  if (local) return local.op(body);
   try {
     const r = await fetch('/api/op', { method: 'POST', headers: { 'content-type': 'application/json', 'x-breadboard': '1' }, body: JSON.stringify(body) });
     const j = await r.json();
@@ -468,13 +514,253 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'r' || e.key === 'R') && sel.type === 'part'){ const p = state.parts.find((x) => x.id === sel.id); if (['dual-header', 'single-header'].includes(p.kind)) op({ op: 'move_part', id: p.id, rotation: p.rotation === 180 ? 0 : 180 }); }
 });
 
+// ---------- design switcher & cart loading ----------
+let cartCodecPromise = null;
+const loadCartCodec = () => (cartCodecPromise ||= import('./lib/cart.js'));
+
+async function refreshDesigns(){
+  try {
+    const r = await fetch('/api/designs');
+    if (!r.ok) return;
+    const { designs = [] } = await r.json();
+    const selEl = $('#design-select');
+    const opts = [`<option value="">Saved designs (${designs.length})…</option>`];
+    for (const d of designs) {
+      opts.push(`<option value="${esc(d.name)}">${esc(d.title || d.name)} (${d.parts}p/${d.wires}w)</option>`);
+    }
+    selEl.innerHTML = opts.join('');
+  } catch { /* offline */ }
+}
+
+$('#design-select').addEventListener('change', async (e) => {
+  const name = e.target.value;
+  if (!name) return;
+  const r = await op({ op: 'open_design', name });
+  e.target.value = '';
+  if (r) toast(`Opened "${r.name}" (${r.parts} parts, ${r.wires} wires).`);
+});
+
+$('#save-design').onclick = async () => {
+  const current = state?.name || 'Untitled';
+  const name = window.prompt('Save design as:', current);
+  if (!name || !name.trim()) return;
+  const r = await op({ op: 'save_design', name: name.trim() });
+  if (r) {
+    toast(`Saved "${r.name}" to designs folder.`);
+    refreshDesigns();
+  }
+};
+
+async function loadCartFromBytes(bytes, label = 'cart'){
+  try {
+    const { parseCartBytes } = await loadCartCodec();
+    const design = parseCartBytes(new Uint8Array(bytes));
+    const r = await op({ op: 'load_design', design });
+    if (r) toast(`Loaded "${r.name}" from ${label} (${r.parts} parts, ${r.wires} wires).`);
+  } catch (err) {
+    toast(err?.message || 'Could not load that file as a Breadboard Bench cart.');
+  }
+}
+
+$('#load-cart').onclick = () => $('#cart-file').click();
+$('#cart-file').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  await loadCartFromBytes(await file.arrayBuffer(), file.name);
+});
+
+$('#export-json').onclick = () => {
+  if (local) return local.exportJson();
+  window.location.href = '/api/design.json?download=1';
+};
+$('#export-png').onclick = () => {
+  if (local) return local.exportPng();
+  const q = new URLSearchParams({ board: boardColour, tidy: tidy ? '1' : '0', download: '1' });
+  window.location.href = `/api/preview.png?${q.toString()}`;
+};
+
+let dragDepth = 0;
+const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+window.addEventListener('dragenter', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth++;
+  $('#drop-overlay').hidden = false;
+});
+window.addEventListener('dragover', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+});
+window.addEventListener('dragleave', (e) => {
+  if (!hasFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) $('#drop-overlay').hidden = true;
+});
+window.addEventListener('drop', async (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  $('#drop-overlay').hidden = true;
+  const file = e.dataTransfer.files?.[0];
+  if (file) await loadCartFromBytes(await file.arrayBuffer(), file.name);
+});
+
 function connect(){
   const es = new EventSource('/api/events');
-  es.onopen = () => { $('#live').classList.add('on'); $('#live-text').textContent = 'Live'; };
+  es.onopen = () => { $('#live').classList.add('on'); $('#live-text').textContent = 'Live'; refreshDesigns(); };
   es.onmessage = (e) => { state = JSON.parse(e.data); if (!drag) render(); };
   es.onerror = () => { $('#live').classList.remove('on'); $('#live-text').textContent = 'Reconnecting'; };
 }
-connect();
+
+// ---------- standalone mode ----------
+// With no Breadboard Bench server behind the page (the showcase on GitHub Pages, or ?standalone=1), the page
+// runs the same model in the browser: edits, checks and undo happen here, and nothing is saved to disk.
+async function startStandalone(){
+  const [M, C] = await Promise.all([import('./lib/model.js'), loadCartCodec()]);
+  document.body.classList.add('standalone');
+  $('#empty span').textContent = 'Blank board. Drop a .json / .bb.png cart here, or load one.';
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  let design = null, undoStack = [], redoStack = [];
+  const refresh = () => {
+    state = M.buildView(design, { canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 });
+    document.title = `${state.name || 'Untitled'} · Breadboard Bench`;
+    if (!drag) render();
+  };
+  const commit = (next, history = true) => {
+    if (history && design){ undoStack.push(design); if (undoStack.length > 100) undoStack.shift(); redoStack = []; }
+    if (!history){ undoStack = []; redoStack = []; }
+    design = next; refresh();
+  };
+  const mutate = (fn) => {
+    const copy = clone(design);
+    try { const res = fn(copy); commit(copy); return res ?? true; }
+    catch (err){ toast(err?.message || 'That edit failed.'); return false; }
+  };
+  const summary = (d) => ({ name: d.name, parts: d.parts.length, wires: d.wires.length });
+  const routed = (r) => ({ added: r.added.length, notes: r.notes });
+  const blank = () => M.newDesign({ name: 'Untitled', boards: 1 });
+  const slug = () => M.designFileName(design.name || 'design');
+  const download = (blob, name) => {
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const toB64 = (str) => { let b = ''; for (const x of new TextEncoder().encode(str)) b += String.fromCharCode(x); return btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+  const fromB64 = (b64) => { const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/')); return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))); };
+
+  local = {
+    op(body){
+      if (body.op === 'undo' || body.op === 'redo'){
+        const [from, to] = body.op === 'undo' ? [undoStack, redoStack] : [redoStack, undoStack];
+        if (!from.length) return false;
+        to.push(design); design = from.pop(); refresh(); return true;
+      }
+      switch (body.op){
+        case 'move_part': return mutate((d) => M.movePart(d, body));
+        case 'set_part_props': return mutate((d) => M.setPartProps(d, body));
+        case 'remove_part': return mutate((d) => M.removePart(d, body));
+        case 'add_wire': return mutate((d) => M.addWire(d, body));
+        case 'move_wire_end': return mutate((d) => M.moveWireEnd(d, body));
+        case 'set_wire_color': return mutate((d) => M.setWireColor(d, body));
+        case 'remove_wire': return mutate((d) => M.removeWire(d, body));
+        case 'route_net': return mutate((d) => routed(M.routeNets(d, { nets: [body.refs] })));
+        case 'route_power': return mutate((d) => routed(M.routeNets(d, { power: true })));
+        case 'load_design': {
+          try { const next = M.normalizeDesign(clone(body.design)); commit(next); return summary(next); }
+          catch (err){ toast(err?.message || 'That is not a Breadboard Bench design.'); return false; }
+        }
+        default: toast('That needs the Breadboard Bench server.'); return false;
+      }
+    },
+    exportJson(){
+      download(new Blob([JSON.stringify(design, null, 2) + '\n'], { type: 'application/json' }), `${slug()}.bb.json`);
+    },
+    async exportPng(){
+      try {
+        const [, , W, H] = svg.getAttribute('viewBox').split(/\s+/).map(Number), scale = 2;
+        const copy = svg.cloneNode(true);
+        copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); copy.setAttribute('width', W); copy.setAttribute('height', H);
+        copy.querySelector('#L-hl').replaceChildren(); copy.querySelector('#L-ui').replaceChildren();
+        const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        bg.setAttribute('width', W); bg.setAttribute('height', H); bg.setAttribute('fill', getComputedStyle(document.body).getPropertyValue('--mat').trim() || '#B7C6C2');
+        copy.insertBefore(bg, copy.firstChild);
+        const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)], { type: 'image/svg+xml' }));
+        const img = new Image();
+        await new Promise((ok, fail) => { img.onload = ok; img.onerror = () => fail(new Error('Could not draw the board as a PNG.')); img.src = url; });
+        const canvas = Object.assign(document.createElement('canvas'), { width: Math.round(W * scale), height: Math.round(H * scale) });
+        const ctx = canvas.getContext('2d'); ctx.scale(scale, scale); ctx.drawImage(img, 0, 0, W, H);
+        URL.revokeObjectURL(url);
+        const raw = new Uint8Array(await (await new Promise((ok) => canvas.toBlob(ok, 'image/png'))).arrayBuffer());
+        download(new Blob([C.encodePngCart(raw, design)], { type: 'image/png' }), `${slug()}.bb.png`);
+      } catch (err){ toast(err?.message || 'Could not export the PNG cart.'); }
+    },
+  };
+
+  const loadUrl = async (url, history) => {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`Could not load ${url} (HTTP ${r.status}).`);
+      const d = M.normalizeDesign(C.parseCartBytes(new Uint8Array(await r.arrayBuffer())));
+      commit(d, history); return true;
+    } catch (err){ toast(err?.message || `Could not load ${url}.`); return false; }
+  };
+
+  $('#new-board').onclick = () => { local.op({ op: 'load_design', design: blank() }); toast('Started a blank board. Undo brings the last one back.'); };
+  const params = new URLSearchParams(location.search);
+  $('#share-link').onclick = async () => {
+    const keep = params.get('catalog') ? `?${new URLSearchParams({ catalog: params.get('catalog') })}` : '';
+    const url = `${location.origin}${location.pathname}${keep}#cart=${toB64(JSON.stringify(design))}`;
+    try { await navigator.clipboard.writeText(url); toast('Copied a link to this circuit.'); }
+    catch { window.prompt('Copy this link to the circuit:', url); }
+  };
+
+  // Showcase catalog: ?catalog=<url of a carts.json>, which may live on another site (the breadboard-showcase repo).
+  // Its cartFile paths are relative to the catalog.
+  let carts = [], catalogUrl = null;
+  if (params.get('catalog')) try {
+    catalogUrl = new URL(params.get('catalog'), location.href);
+    if (!/^https?:$/.test(catalogUrl.protocol)) throw new Error('not http');
+    const r = await fetch(catalogUrl);
+    if (r.ok) carts = (await r.json()).map((c) => ({ ...c, cartUrl: new URL(c.cartFile, catalogUrl).href }));
+  } catch { carts = []; }
+  if (carts.length){
+    const back = $('#back-link');
+    back.href = new URL('./', catalogUrl).href; back.hidden = false;
+    const selEl = $('#cart-select');
+    selEl.hidden = false;
+    selEl.innerHTML = [`<option value="">Showcase circuits (${carts.length})…</option>`,
+      ...carts.map((c) => `<option value="${esc(c.cartUrl)}">${esc(c.title)}</option>`)].join('');
+    selEl.onchange = async (e) => {
+      const url = e.target.value; e.target.value = '';
+      if (!url || !(await loadUrl(url, true))) return;
+      const u = new URL(location.href); u.searchParams.set('cart', url); u.searchParams.delete('blank'); u.searchParams.delete('dropped'); u.hash = '';
+      history.replaceState(null, '', u);
+    };
+  }
+
+  // What to open first: a shared link, a cart dropped on the showcase page, ?blank, ?cart=, the first showcase circuit.
+  if (location.hash.startsWith('#cart=')){
+    try { commit(M.normalizeDesign(JSON.parse(fromB64(location.hash.slice(6)))), false); return; }
+    catch { toast('Could not read the circuit in that link.'); }
+  }
+  if (params.get('dropped') === '1'){
+    try {
+      const raw = sessionStorage.getItem('bb-dropped-cart');
+      sessionStorage.removeItem('bb-dropped-cart');
+      if (raw){ commit(M.normalizeDesign(JSON.parse(raw)), false); return; }
+    } catch { /* fall through */ }
+  }
+  if (params.get('blank') !== '1'){
+    const first = params.get('cart') || carts[0]?.cartUrl;
+    if (first && await loadUrl(first, false)) return;
+  }
+  commit(blank(), false);
+}
+
+// The MCP server marks the page it serves with <body data-server>; ?standalone=1 forces standalone mode anyway.
+if (document.body.hasAttribute('data-server') && !new URLSearchParams(location.search).has('standalone')) connect();
+else startStandalone().catch((err) => toast(err?.message || 'Could not start the bench.'));
 })();
 </script>
 </body>
