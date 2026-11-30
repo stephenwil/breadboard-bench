@@ -32,6 +32,7 @@ Sessions here are for developing the server, model and viewer. Circuit design re
 - `scripts/build-site.mjs`: assembles `_site/` for Pages from `site/`, adding `public/index.html` as `bench/index.html` and `src/model.js` / `src/cart.js` under `bench/lib/`. Nothing is copied into the repo. `npm run site` builds and serves it on port 8765. It also exports `buildSite()` and `serve(mounts, port)`, which the breadboard-showcase repo uses to build carts and preview locally, so keep both stable.
 - The finished-circuit gallery lives in the separate `breadboard-showcase` repo (gallery, `carts.json`, designs, PNG carts). It links to the Pages bench with `?catalog=` and `?cart=`, and its CI checks its designs against this repo's `main`.
 - `site/index.html`: the marketing page, a single static file deployed to GitHub Pages by `.github/workflows/pages.yml` (which runs `build-site.mjs`). It is separate from `public/`, which the server serves. Keep its part list, checks, install commands and limitations in step with the model and README, and update it when a feature ships or a roadmap item lands. It is excluded from the npm package via `files` in `package.json`.
+- `test/pico-dht.test.js`: Raspberry Pi Pico and DHT22 footprints and checks.
 - `test/model.test.js`, `test/designs.test.js`, `test/route.test.js`, `test/render-and-agent.test.js`: model, saved-design, routing, rendering, and agent MCP tests, run with `npm test`.
 - `test/site.test.js`: checks the site build.
 - `test/session.test.js`, `test/helpers/mcp.js`: start the real server over MCP against a temp `HOME` to test the file choice and the conflict guard. `npm test` runs them with the rest, about a minute in all.
@@ -50,6 +51,8 @@ Sessions here are for developing the server, model and viewer. Circuit design re
 - ESP32-S3-DevKitC-1 pins: Espressif's user guide, v1.1 header tables.
 - Classic ESP32-DevKitC V4 pins: Espressif ESP32-DevKitC V4 user guide (esp-dev-kits), J2 and J3 header tables. Strapping pins (0, 2, 5, 12, 15) and input-only pins (34–39) are from the ESP32 datasheet, not the guide.
 - ESP32-C5-DevKitC-1 pins: Espressif's user guide, v1.2 header tables. Boards from PW-2025-04-0446 on use these; v1.1 differs.
+- Raspberry Pi Pico pins, power pins and 0.7 in row spacing: Raspberry Pi Pico datasheet (RP-008307-DS), figure 2 and section 2.1. I²C/UART pin options: RP2040 datasheet, table 280.
+- DHT22 pins and 3.3–5.5 V supply: Aosong AM2302 data sheet. The 4.7–10 kΩ pull-up value and the 3-pin module's pin order and onboard pull-up are assumed (seller listings).
 - Assumed, not verified:
   - DevKitC header spacing of 1.0 in (`rowSpacing: 10`).
   - Joined boards: board 2's row a sits 1.3 in below board 1's.
@@ -66,7 +69,7 @@ Deferred from reviews; none loses data today. Fix when touching the area.
 
 ## Ideas not done yet
 - Rails that skip a hole every five, to match real boards.
-- More parts: Pico, DHT22, relay, potentiometer.
+- More parts: relay, potentiometer.
 - An auto-layout helper that suggests where to place parts.
 - Cleaning up old session design files.
 - Exporting a wiring list or schematic.

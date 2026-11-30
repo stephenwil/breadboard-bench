@@ -231,29 +231,42 @@ export function renderSvg(design, options = {}) {
       const x0 = X(b.c0), x1 = X(b.c1), y0 = Y(b.y0), y1 = Y(b.y1);
       const w = x1 - x0, h = y1 - y0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
       if (p.kind === 'dual-header') {
-        parts.push(`<rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="6" fill="#1F232B" stroke="#0E1014" stroke-width="1"/>`);
-        const left = b.pin1End === 'left', canW = Math.min(w * 0.4, 9 * P);
-        const canX = left ? x0 + 1.4 * P : x1 - 1.4 * P - canW;
-        parts.push(`<rect x="${canX}" y="${y0 + 1.8 * P}" width="${canW}" height="${h - 3.6 * P}" rx="3" fill="#B9BEC5" stroke="#8E949C"/>`);
-        parts.push(txt(canX + canW / 2, cy, p.short, '#3B4048', 11.5, 700));
-        const usbX = left ? x1 - 4 : x0 - 10;
-        parts.push(`<rect x="${usbX}" y="${cy - 26}" width="14" height="18" rx="2" fill="#C2C6CC" stroke="#7E848C" stroke-width="0.7"/>`);
-        parts.push(`<rect x="${usbX}" y="${cy + 8}" width="14" height="18" rx="2" fill="#C2C6CC" stroke="#7E848C" stroke-width="0.7"/>`);
-        const tx = left ? (canX + canW + x1) / 2 : (x0 + canX) / 2;
+        const look = p.look || {}, left = b.pin1End === 'left';
+        parts.push(`<rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="6" fill="${look.pcb || '#1F232B'}" stroke="#0E1014" stroke-width="1"/>`);
+        let tx;
+        if (look.chip) {
+          // Raspberry Pi Pico style: a square MCU in the middle and one micro-USB at the `at` end.
+          const cw = 3 * P;
+          parts.push(`<rect x="${cx - cw / 2}" y="${cy - cw / 2}" width="${cw}" height="${cw}" rx="2" fill="#1A1C20" stroke="#0B0C0E"/>`);
+          parts.push(txt(cx, cy + 3, p.short, '#C9CED6', 9, 700));
+          const usbX = left ? x0 - 6 : x1 - 10;
+          parts.push(`<rect x="${usbX}" y="${cy - 10}" width="16" height="20" rx="2" fill="#C2C6CC" stroke="#7E848C" stroke-width="0.7"/>`);
+          tx = left ? (cx + cw / 2 + x1) / 2 : (x0 + cx - cw / 2) / 2;
+        } else {
+          const canW = Math.min(w * 0.4, 9 * P);
+          const canX = left ? x0 + 1.4 * P : x1 - 1.4 * P - canW;
+          parts.push(`<rect x="${canX}" y="${y0 + 1.8 * P}" width="${canW}" height="${h - 3.6 * P}" rx="3" fill="#B9BEC5" stroke="#8E949C"/>`);
+          parts.push(txt(canX + canW / 2, cy, p.short, '#3B4048', 11.5, 700));
+          const usbX = left ? x1 - 4 : x0 - 10;
+          parts.push(`<rect x="${usbX}" y="${cy - 26}" width="14" height="18" rx="2" fill="#C2C6CC" stroke="#7E848C" stroke-width="0.7"/>`);
+          parts.push(`<rect x="${usbX}" y="${cy + 8}" width="14" height="18" rx="2" fill="#C2C6CC" stroke="#7E848C" stroke-width="0.7"/>`);
+          tx = left ? (canX + canW + x1) / 2 : (x0 + canX) / 2;
+        }
         parts.push(txt(tx, cy - 8, p.id, '#E8ECF2', 14, 700));
         parts.push(txt(tx, cy + 11, `power: ${p.props.power}`, '#A9B1BD', 9.5, 500));
         for (const pin of p.pins) {
           const q = holeXY.get(pin.hole), dy = q.y < cy ? 1 : -1;
-          parts.push(txt(q.x, q.y + dy * 11, pin.label, pin.role === 'nc' ? '#6B7280' : '#D5DBE3', 6.5, 600));
+          parts.push(txt(q.x, q.y + dy * 11, pin.label, pin.role === 'nc' ? '#6B7280' : '#D5DBE3', String(pin.label).length > 3 ? 5.2 : 6.5, 600));
         }
       } else if (p.kind === 'single-header') {
-        const fill = p.short === 'OLED' ? '#1C2E4A' : p.short === 'GPS' ? '#1E5B53' : '#4E2A80';
+        const fill = p.short === 'OLED' ? '#1C2E4A' : p.short === 'GPS' ? '#1E5B53' : p.short === 'DHT22' ? '#E9ECEF' : '#4E2A80';
+        const ink = p.short === 'DHT22' ? '#2B3038' : '#EEF0FA';
         parts.push(`<rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="4" fill="${fill}" stroke="rgba(0,0,0,.45)"/>`);
         const q0 = holeXY.get(p.pins[0].hole), up = q0.y > cy;
-        parts.push(txt(cx, up ? y0 + 10 : y1 - 10, `${p.id} ${p.short}`, '#EEF0FA', 9, 700));
+        parts.push(txt(cx, up ? y0 + 10 : y1 - 10, `${p.id} ${p.short}`, ink, 9, 700));
         for (const pin of p.pins) {
           const q = holeXY.get(pin.hole);
-          parts.push(txt(q.x, up ? y1 - 8 : y0 + 8, pin.label, '#EEF0FA', 6.3, 600));
+          parts.push(txt(q.x, up ? y1 - 8 : y0 + 8, pin.label, ink, String(pin.label).length > 3 ? 5.2 : 6.3, 600));
         }
       } else if (p.kind === 'rail-module') {
         parts.push(`<rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="6" fill="#22334F" fill-opacity=".93" stroke="#111B2B"/>`);
