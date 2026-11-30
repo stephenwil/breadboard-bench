@@ -113,10 +113,13 @@ The server also exposes guided MCP prompts for agents:
 | `esp32-s3-devkitc-1` | Pin tables from Espressif's v1.1 guide. Props: power (usb, 5v-pin or 3v3-pin), module variant (octal variants reserve GPIO35–37), and revision (which GPIO drives the RGB LED) |
 | `esp32-c5-devkitc-1` | v1.2 header table (boards from PW-2025-04-0446 on; v1.1 boards differ). Props: power, and psram (which takes GPIO15) |
 | `esp32-devkitc-v4` | Classic ESP32 (WROOM/WROVER). Header tables from Espressif's DevKitC V4 guide; strapping and input-only pins from the ESP32 datasheet. Props: power, and module (WROVER reserves GPIO16 and 17). GPIO6–11 are the internal flash |
+| `rpi-pico` | Raspberry Pi Pico (Pico W, Pico 2 and 2 W share the header). Straddles the centre gap of one board: `at` is pin 40 (VBUS) in row c. Props: power (usb or vsys-pin). Checks that I²C and UART use pins the RP2040 can route there, and gives Arduino-Pico setup lines |
 | `bme280-3v3` | 6-pin breakout with no regulator, so 3.3 V only |
 | `bme280-5v` | 4-pin breakout with a regulator, taking 3.3–5 V |
 | `ssd1306-oled` | 0.96 in I²C OLED, address 0x3C. Pin order varies between sellers, so set `order` to match yours |
 | `gps-neo6m` | u-blox NEO-6M GPS breakout (GY-NEO6MV2 style) on UART at 9600 baud. VCC takes 3.3–5 V through the board's regulator. Pin order varies between sellers, so set `order` to match yours |
+| `dht22` | Bare DHT22 / AM2302, pins VDD, DATA, NC, GND, 3.3–5.5 V. Checks for a pull-up from DATA to 3.3 V (not 5 V) |
+| `dht22-module` | DHT22 on a 3-pin breakout with its own pull-up to VCC, so it needs 3.3 V with a 3.3 V board. Pin order varies, so set `order` to match yours |
 | `mb102-power` | Breadboard power module. Each side's rail can be 5V, 3V3 or off |
 | `led` | `at` is the anode, `to` is the cathode |
 | `resistor` | Two leads, `at` and `to` |

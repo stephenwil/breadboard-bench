@@ -116,6 +116,33 @@ const devkitPin = (uart) => (label) => {
   if (label === 'RX') return { role: 'gpio', gpio: uart.RX, name: `RX (GPIO${uart.RX})` };
   return { role: 'gpio', gpio: +label, name: 'GPIO' + label };
 };
+// How a microcontroller board is powered. usb: the pins that become supplies when it runs from USB. feeds: the
+// other power-prop options, each naming the pin the board is fed through, the voltage that pin takes and the
+// pins that then become supplies. exclusive: the maker's advice on combining sources, quoted in back-feed warnings.
+const ESP_SUPPLY = {
+  usb: [['3V3', 3.3], ['5V', 5]],
+  feeds: { '5v-pin': { pin: '5V', min: 5, max: 5, out: [['3V3', 3.3]] }, '3v3-pin': { pin: '3V3', min: 3.3, max: 3.3, out: [] } },
+  exclusive: 'Espressif lists USB, the 5V pin and the 3V3 pin as mutually exclusive power options.',
+};
+const supplyOf = (lib) => lib.supply || ESP_SUPPLY;
+// RP2040 pin muxing (RP2040 datasheet, table 280 "GPIO User Bank Functions"): F3 gives I2C0 SDA, I2C0 SCL, I2C1 SDA,
+// I2C1 SCL on GPIO 4n..4n+3, and F2 gives UARTn TX, RX, CTS, RTS, with the UART number following 0,1,1,0 per group of 4.
+const RP_IO = (g) => (g >= 0 && g <= 22) || (g >= 26 && g <= 28);
+const rpI2c = (g) => (RP_IO(g) ? { bus: (g >> 1) & 1, sig: g & 1 ? 'SCL' : 'SDA' } : null);
+const rpUart = (g) => (RP_IO(g) ? { uart: (((g >> 2) + 1) >> 1) & 1, sig: ['TX', 'RX', 'CTS', 'RTS'][g & 3] } : null);
+// e.g. rpPins('I2C', 'SDA') -> "GP0, GP4, ... for I2C0 or GP2, GP6, ... for I2C1"
+const rpPins = (kind, sig) => [0, 1].map((n) => `${[...Array(29).keys()].filter((g) => {
+  const f = RP_IO(g) && (kind === 'I2C' ? rpI2c(g) : rpUart(g));
+  return f && f.sig === sig && (kind === 'I2C' ? f.bus : f.uart) === n;
+}).map((g) => `GP${g}`).join(', ')} for ${kind}${n}`).join(' or ');
+const picoPin = (label) => {
+  const named = {
+    VBUS: { role: 'power', volts: 5, name: 'VBUS' }, VSYS: { role: 'power', name: 'VSYS' }, '3V3': { role: 'power', volts: 3.3, name: '3V3(OUT)' },
+    G: { role: 'gnd', name: 'GND' }, AGND: { role: 'agnd', name: 'AGND' }, '3V3EN': { role: 'en', name: '3V3_EN' },
+    RUN: { role: 'en', name: 'RUN' }, VREF: { role: 'vref', name: 'ADC_VREF' },
+  };
+  return named[label] || { role: 'gpio', gpio: +label, name: 'GP' + label };
+};
 const POWER_PROP = { default: 'usb', options: ['usb', '5v-pin', '3v3-pin'], help: 'usb: powered from its USB port, so the 3V3 and 5V pins are outputs. 5v-pin or 3v3-pin: fed from the breadboard through that pin. Espressif lists these as mutually exclusive.' };
 const SPACING_NOTE = 'Header spacing is assumed to be 1.0 in. Check it against the dimension drawing for your board.';
 const headerNames = (lib) => lib.headerNames || ['J1', 'J3'];
@@ -198,6 +225,50 @@ export const LIBRARY = {
       { gpios: [1, 3], level: 'warning', text: 'is UART0, used for the serial console and flashing' },
     ],
   },
+  'rpi-pico': {
+    name: 'Raspberry Pi Pico (RP2040; Pico W, Pico 2 and Pico 2 W share the header pinout)',
+    kind: 'dual-header', mcu: true, prefix: 'U', short: 'Pico',
+    description:
+      'Raspberry Pi Pico with two 20-pin rows 0.7 in apart, so it straddles the centre gap of one breadboard with two free holes per pin on each side. ' +
+      '`at` is the hole for pin 40 (VBUS), at the USB end. Rotation 0: USB at the left, pins 40→21 run towards higher columns in the `at` row and pins 1→20 sit 7 pitches below, so put `at` in row c. Rotation 180: the same turned round, with `at` in row h. ' +
+      'Pinout, power pins and row spacing ("one 0.1" pitch wider than a standard 40-pin DIP") are from the Raspberry Pi Pico datasheet (RP-008307-DS); I²C and UART pin options from the RP2040 datasheet, table 280. ' +
+      'GPIO is 3.3 V only (RP2040 maximum: IOVDD + 0.5 V). VSYS takes 1.8–5.5 V. AGND is the ADC ground reference and is not modelled as joined to GND. Pico W and Pico 2 W use GP23–25 and GP29 for the radio, but those pins are not on the header.',
+    rowSpacing: 7,
+    headerNames: ['pins 40–21', 'pins 1–20'],
+    pinKey: (hdr, i) => `pin${hdr === 'pins 1–20' ? i + 1 : 40 - i}`,
+    headers: {
+      'pins 40–21': ['VBUS', 'VSYS', 'G', '3V3EN', '3V3', 'VREF', '28', 'AGND', '27', '26', 'RUN', '22', 'G', '21', '20', '19', '18', 'G', '17', '16'],
+      'pins 1–20': ['0', '1', 'G', '2', '3', '4', '5', 'G', '6', '7', '8', '9', 'G', '10', '11', '12', '13', 'G', '14', '15'],
+    },
+    pinInfo: picoPin,
+    ties: ['G'],
+    look: { pcb: '#1D6B3A', usb: 'start', chip: true },
+    supply: {
+      usb: [['VBUS', 5], ['3V3', 3.3]],
+      feeds: { 'vsys-pin': { pin: 'VSYS', min: 1.8, max: 5.5, out: [['3V3', 3.3]] } },
+      exclusive: 'The Pico datasheet says a second supply should go into VSYS through a Schottky diode or P-FET, so it can\'t back-feed USB.',
+    },
+    props: {
+      power: { default: 'usb', options: ['usb', 'vsys-pin'], help: 'usb: powered from its USB port, so VBUS (5 V) and 3V3(OUT) are outputs. vsys-pin: fed from the breadboard through VSYS (1.8–5.5 V), with 3V3(OUT) as an output.' },
+    },
+    gpioNotes: () => [],
+    i2c: (sda, scl) => {
+      const a = rpI2c(sda), b = rpI2c(scl), problems = [];
+      if (!a || a.sig !== 'SDA') problems.push(`GP${sda} can't be I²C SDA on the RP2040; SDA is on ${rpPins('I2C', 'SDA')}`);
+      if (!b || b.sig !== 'SCL') problems.push(`GP${scl} can't be I²C SCL on the RP2040; SCL is on ${rpPins('I2C', 'SCL')}`);
+      if (!problems.length && a.bus !== b.bus) problems.push(`GP${sda} is I2C${a.bus} SDA but GP${scl} is I2C${b.bus} SCL; SDA and SCL must be on the same controller`);
+      const wire = a && a.bus ? 'Wire1' : 'Wire';
+      return { problem: problems.join('. '), begin: `${wire}.setSDA(${sda}); ${wire}.setSCL(${scl}); ${wire}.begin(); (Arduino-Pico core)` };
+    },
+    uart: (rx, tx, baud) => {
+      const a = rpUart(rx), b = tx === undefined ? null : rpUart(tx), problems = [];
+      if (!a || a.sig !== 'RX') problems.push(`GP${rx} can't be UART RX on the RP2040; RX is on ${rpPins('UART', 'RX')}`);
+      if (tx !== undefined && (!b || b.sig !== 'TX')) problems.push(`GP${tx} can't be UART TX on the RP2040; TX is on ${rpPins('UART', 'TX')}`);
+      if (!problems.length && b && a.uart !== b.uart) problems.push(`GP${rx} is UART${a.uart} RX but GP${tx} is UART${b.uart} TX; both must be on the same UART`);
+      const ser = a && a.uart ? 'Serial2' : 'Serial1';
+      return { problem: problems.join('. '), begin: `${ser}.setRX(${rx});${tx === undefined ? '' : ` ${ser}.setTX(${tx});`} ${ser}.begin(${baud}); (Arduino-Pico core: Serial1 is UART0, Serial2 is UART1)` };
+    },
+  },
   'bme280-3v3': {
     name: 'BME280 breakout, 3.3 V only (6-pin, e.g. GY-BME280)',
     kind: 'single-header', prefix: 'U', short: 'BME280',
@@ -240,6 +311,24 @@ export const LIBRARY = {
     baud: 9600,
     pins: [{ key: 'VCC', role: 'power-in', min: 3.0, max: 5.5 }, { key: 'RX', role: 'uart-rx' }, { key: 'TX', role: 'uart-tx' }, { key: 'GND', role: 'gnd-in' }],
     props: { order: { default: '', help: 'Comma-separated pin order, e.g. "GND,TX,RX,VCC".' } },
+  },
+  dht22: {
+    name: 'DHT22 / AM2302 temperature and humidity sensor, bare 4-pin',
+    kind: 'single-header', prefix: 'U', short: 'DHT22',
+    description: 'Aosong DHT22 (also sold as AM2302) on its own, pins 1–4 left to right from the front: VDD, DATA, NC, GND. VDD takes 3.3–5.5 V (AM2302 data sheet). ' +
+      'DATA is a single-wire bus: wire it to one GPIO and add a pull-up resistor from DATA to the 3.3 V supply. The data sheet draws the pull-up but gives no value; 4.7–10 kΩ is the usual choice (assumed, not from Aosong). ' +
+      'Read it at most once every 2 s (the data sheet\'s sensing period). Its body stands about 2 rows off the board, like the other breakouts.',
+    pins: [{ key: 'VDD', role: 'power-in', min: 3.3, max: 5.5 }, { key: 'DATA', role: 'dht-data' }, { key: 'NC', role: 'nc' }, { key: 'GND', role: 'gnd-in' }],
+    props: { order: { default: '', help: 'Comma-separated pin order if yours differs, e.g. "GND,NC,DATA,VDD" for a sensor turned round.' } },
+  },
+  'dht22-module': {
+    name: 'DHT22 / AM2302 on a 3-pin breakout with pull-up',
+    kind: 'single-header', prefix: 'U', short: 'DHT22',
+    description: 'DHT22 on a small breakout that carries the DATA pull-up resistor. Default pin order VCC, DATA, GND (often marked +, out, −); sellers differ, so check yours and set props.order. ' +
+      'Sensor figures are from the AM2302 data sheet (3.3–5.5 V, read at most every 2 s). The onboard pull-up goes to VCC, so with a 3.3 V microcontroller power the module from 3.3 V. The pull-up and pin order are from seller listings, not Aosong.',
+    onboardPullup: true,
+    pins: [{ key: 'VCC', role: 'power-in', min: 3.3, max: 5.5 }, { key: 'DATA', role: 'dht-data' }, { key: 'GND', role: 'gnd-in' }],
+    props: { order: { default: '', help: 'Comma-separated pin order, e.g. "DATA,VCC,GND".' } },
   },
   'mb102-power': {
     name: 'Breadboard power supply module (MB102 style)',
@@ -305,7 +394,7 @@ export function footprint(part, design, layout = boardLayout(design)) {
       }
       for (const [hdr, h] of [[nameA, h1], [nameB, h3]]) {
         const label = lib.headers[hdr][i];
-        pins.push({ key: `${hdr}.${i + 1}`, label, hole: h.id, ...lib.pinInfo(label) });
+        pins.push({ key: lib.pinKey ? lib.pinKey(hdr, i) : `${hdr}.${i + 1}`, label, hole: h.id, ...lib.pinInfo(label) });
       }
       const y0 = Math.min(at.y, yB), y1 = Math.max(at.y, yB);
       for (const h of holesInColumn(c, design, layout)) if (h.y > y0 + 0.01 && h.y < y1 - 0.01) covered.push(h.id);
@@ -474,8 +563,11 @@ export function removePart(design, { id }) {
 // ---------- wires ----------
 function findPins(fp, partId, name) {
   const q = String(name).trim().toUpperCase().replace(/\s+/g, '');
-  const num = q.replace(/^(GPIO|IO)(\d+)$/, '$2');
-  const aliases = { GND: 'G', '3.3V': '3V3', '3V': '3V3', VBUS: '5V', EN: 'RST', ANODE: 'A', CATHODE: 'K', '+': 'A', '-': 'K' };
+  const num = q.replace(/^(GPIO|IO|GP)(\d+)$/, '$2');
+  const aliases = {
+    GND: 'G', '3.3V': '3V3', '3V': '3V3', '3V3(OUT)': '3V3', VBUS: '5V', '5V': 'VBUS', EN: 'RST', '3V3_EN': '3V3EN', ADC_VREF: 'VREF',
+    ANODE: 'A', CATHODE: 'K', '+': 'A', '-': 'K', VCC: 'VDD', VDD: 'VCC', OUT: 'DATA', SIG: 'DATA', DAT: 'DATA',
+  };
   for (const c of [q, num, aliases[q]].filter(Boolean)) {
     const byKey = fp.pins.filter((p) => p.key.toUpperCase() === c);
     if (byKey.length) return byKey;
@@ -856,10 +948,9 @@ function powerJobs(design, layout, A, userJobs = []) {
     if (L.pins.some((p) => p.role === 'gnd' || p.role === 'gnd-in')) gndEps.push(endpointOf(`${id}.GND`, design, layout));
     for (const p of L.pins) if (p.role === 'power-in') consumers.push({ ref: `${id}.${p.name}`, min: p.min, max: p.max });
     if (L.lib.mcu) {
-      const mode = L.part.props.power;
-      if (mode === 'usb') usb.push({ ref: `${id}.3V3`, volts: 3.3 }, { ref: `${id}.5V`, volts: 5 });
-      else if (mode === '5v-pin') consumers.push({ ref: `${id}.5V`, min: 5, max: 5 });
-      else if (mode === '3v3-pin') consumers.push({ ref: `${id}.3V3`, min: 3.3, max: 3.3 });
+      const mode = L.part.props.power, sup = supplyOf(L.lib), feed = sup.feeds[mode];
+      if (mode === 'usb') for (const [label, volts] of sup.usb) usb.push({ ref: `${id}.${label}`, volts });
+      else if (feed) consumers.push({ ref: `${id}.${feed.pin}`, min: feed.min, max: feed.max });
     }
   }
 
@@ -1057,17 +1148,14 @@ export function analyze(design) {
   }
   const pinOf = (L, label) => L.pins.find((p) => p.label === label);
   const powered = new Map();
-  for (const L of mcus) if (L.part.props.power === 'usb') {
-    powered.set(L.part.id, true);
-    pinOf(L, '3V3').net.sources.push({ volts: 3.3, by: `${L.part.id}.3V3` });
-    pinOf(L, '5V').net.sources.push({ volts: 5, by: `${L.part.id}.5V` });
-  }
+  const outputs = (L, list) => { for (const [label, volts] of list) pinOf(L, label).net.sources.push({ volts, by: `${L.part.id}.${label}` }); };
+  for (const L of mcus) if (L.part.props.power === 'usb') { powered.set(L.part.id, true); outputs(L, supplyOf(L.lib).usb); }
   for (const L of mcus) {
-    const mode = L.part.props.power, p3 = pinOf(L, '3V3'), p5 = pinOf(L, '5V');
-    if (mode === '5v-pin') {
-      const ok = p5.net.sources.some((s) => s.volts === 5); powered.set(L.part.id, ok);
-      if (ok) p3.net.sources.push({ volts: 3.3, by: `${L.part.id}.3V3` });
-    } else if (mode === '3v3-pin') powered.set(L.part.id, p3.net.sources.some((s) => s.volts === 3.3));
+    const feed = supplyOf(L.lib).feeds[L.part.props.power];
+    if (!feed) continue;
+    const ok = pinOf(L, feed.pin).net.sources.some((s) => s.volts >= feed.min && s.volts <= feed.max);
+    powered.set(L.part.id, ok);
+    if (ok) outputs(L, feed.out);
   }
 
   const netList = [...nets.values()].filter((n) => n.pins.length || n.wires.length);
@@ -1151,13 +1239,16 @@ export function analyze(design) {
     else if (n.sources.length > 1 && !n.ground) add('warning', 'double-supply', `${n.sources.map((s) => s.by).join(' and ')} both drive the same ${volts[0]} V net. Supplies fighting each other can back-feed; power it from one source.`, holesOf(n));
   }
   for (const L of mcus) {
-    const id = L.part.id, mode = L.part.props.power, p3 = pinOf(L, '3V3'), p5 = pinOf(L, '5V');
+    const id = L.part.id, mode = L.part.props.power, sup = supplyOf(L.lib), feed = sup.feeds[mode];
     const ext = (pin) => pin.net.sources.filter((s) => !s.by.startsWith(id + '.'));
+    const powerPins = [...new Set([...sup.usb.map(([label]) => label), ...Object.values(sup.feeds).map((f) => f.pin)])].map((label) => pinOf(L, label));
     if (mode === 'usb') {
-      for (const pin of [p5, p3]) if (ext(pin).length) add('warning', 'mcu-backfeed', `${id} is powered from USB, but ${ext(pin).map((s) => s.by).join(', ')} also feeds its ${pin.label} pin. Espressif lists USB, the 5V pin and the 3V3 pin as mutually exclusive power options.`, [pin.hole]);
-    } else if (!powered.get(id)) add('error', 'mcu-unpowered', `${id} is set to be powered through its ${mode === '5v-pin' ? '5V' : '3V3'} pin, but nothing supplies ${mode === '5v-pin' ? '5' : '3.3'} V to it.`, [(mode === '5v-pin' ? p5 : p3).hole]);
-    if (mode === '3v3-pin' && ext(p5).length) add('warning', 'mcu-backfeed', `${id} is fed through 3V3 and also has a supply on its 5V pin. Use one power input only.`, [p5.hole]);
-    if (mode === '5v-pin' && ext(p3).length) add('warning', 'mcu-backfeed', `${id} is fed through 5V and also has ${ext(p3).map((s) => s.by).join(', ')} on its 3V3 pin. Use one power input only.`, [p3.hole]);
+      for (const pin of powerPins) if (ext(pin).length) add('warning', 'mcu-backfeed', `${id} is powered from USB, but ${ext(pin).map((s) => s.by).join(', ')} also feeds its ${pin.label} pin. ${sup.exclusive}`, [pin.hole]);
+      continue;
+    }
+    const fed = pinOf(L, feed.pin), range = feed.min === feed.max ? `${feed.min}` : `${feed.min}–${feed.max}`;
+    if (!powered.get(id)) add('error', 'mcu-unpowered', `${id} is set to be powered through its ${feed.pin} pin, but nothing supplies ${range} V to it.`, [fed.hole]);
+    for (const pin of powerPins) if (pin !== fed && ext(pin).length) add('warning', 'mcu-backfeed', `${id} is fed through ${feed.pin} and also has ${ext(pin).map((s) => s.by).join(', ')} on its ${pin.label} pin. Use one power input only.`, [pin.hole]);
   }
   for (const L of layout) for (const p of L.pins) {
     if (p.role !== 'power-in' || p.net.ground) continue;
@@ -1210,7 +1301,11 @@ export function analyze(design) {
     const addr = L.lib.address ? L.lib.address(L) : null;
     if (g.sda && g.scl) {
       const key = `${g.sda.part}:${g.sda.gpio}:${g.scl.gpio}`;
-      if (!buses.has(key)) buses.set(key, { mcu: g.sda.part, sda: g.sda.gpio, scl: g.scl.gpio, devices: [] });
+      if (!buses.has(key)) {
+        const M = layout.find((x) => x.part.id === g.sda.part), hook = M.lib.i2c?.(g.sda.gpio, g.scl.gpio);
+        if (hook?.problem) add('error', 'i2c-pins', `The I²C pins don't work on ${M.part.id}: ${hook.problem}.`, [g.sda.hole, g.scl.hole]);
+        buses.set(key, { mcu: g.sda.part, sda: g.sda.gpio, scl: g.scl.gpio, devices: [], begin: hook ? hook.begin : `Wire.begin(${g.sda.gpio}, ${g.scl.gpio});` });
+      }
       buses.get(key).devices.push({ part: L.part.id, kind: L.lib.short, address: addr?.value, note: addr?.note, holes: [sda.hole, scl.hole] });
     }
   }
@@ -1218,8 +1313,9 @@ export function analyze(design) {
     const fixed = b.devices.filter((d) => /^0x[0-9A-F]+$/i.test(d.address || ''));
     const seen = new Map();
     for (const d of fixed) { if (seen.has(d.address)) add('warning', 'i2c-address', `${seen.get(d.address)} and ${d.part} both use I²C address ${d.address} on the same bus.`, d.holes); seen.set(d.address, d.part); }
-    firmware.push(b);
-    add('info', 'firmware', `${b.mcu} I²C bus: Wire.begin(${b.sda}, ${b.scl}); ${b.devices.map((d) => `${d.part} ${d.kind} at ${d.address}${d.note ? ` (${d.note})` : ''}`).join('; ')}.`, b.devices.flatMap((d) => d.holes));
+    const { begin, ...bus } = b;
+    firmware.push(bus);
+    add('info', 'firmware', `${b.mcu} I²C bus: ${begin} ${b.devices.map((d) => `${d.part} ${d.kind} at ${d.address}${d.note ? ` (${d.note})` : ''}`).join('; ')}.`, b.devices.flatMap((d) => d.holes));
   }
 
   // UART (module TX/RX)
@@ -1245,7 +1341,10 @@ export function analyze(design) {
     }
     const mcuRx = g['uart-tx'], mcuTx = g['uart-rx'];
     if (mcuRx && (!mcuTx || mcuTx.part === mcuRx.part)) {
-      add('info', 'firmware', `${mcuRx.part} UART for ${L.part.id} ${L.lib.short}: Serial1.begin(${L.lib.baud || 9600}, SERIAL_8N1, ${mcuRx.gpio}, ${mcuTx ? mcuTx.gpio : -1}); (RX pin, then TX pin).`, [tx.hole, ...(rx && mcuTx ? [rx.hole] : [])]);
+      const M = layout.find((x) => x.part.id === mcuRx.part), baud = L.lib.baud || 9600;
+      const hook = M.lib.uart?.(mcuRx.gpio, mcuTx?.gpio, baud), holes = [tx.hole, ...(rx && mcuTx ? [rx.hole] : [])];
+      if (hook?.problem) add('error', 'uart-pins', `${L.part.id}'s UART pins don't work on ${M.part.id}: ${hook.problem}.`, [mcuRx.hole, ...(mcuTx ? [mcuTx.hole] : [])]);
+      add('info', 'firmware', `${mcuRx.part} UART for ${L.part.id} ${L.lib.short}: ${hook ? hook.begin : `Serial1.begin(${baud}, SERIAL_8N1, ${mcuRx.gpio}, ${mcuTx ? mcuTx.gpio : -1}); (RX pin, then TX pin).`}`, holes);
     }
   }
 
@@ -1286,6 +1385,30 @@ export function analyze(design) {
     else if (gp && other?.sources.length) { add('info', 'button', `${L.part.id} pulls ${gp.part} GPIO${gp.gpio} high when pressed: use INPUT_PULLDOWN or add a pull-down resistor.`, L.pins.map((p) => p.hole)); noteGpio(gp, 'button'); }
     const openSides = [['side 1', n1], ['side 2', n2]].filter(([, n]) => n.pins.every((p) => p.part === L.part.id) && n.wires.length === 0);
     if (openSides.length) add('warning', 'button-open', `${L.part.id} has an unconnected side (${openSides.map(([name]) => name).join(' and ')}).`, L.pins.map((p) => p.hole));
+  }
+
+  // DHT22 single-wire data
+  for (const L of layout.filter((x) => x.pins.some((p) => p.role === 'dht-data'))) {
+    const d = L.pins.find((p) => p.role === 'dht-data'), vdd = L.pins.find((p) => p.role === 'power-in');
+    if (d.net.ground || d.net.sources.length) { add('error', 'dht-data-power', `${ref(d)} is connected straight to ${d.net.name}. Wire it to a GPIO, with a pull-up resistor to 3.3 V.`, [d.hole]); continue; }
+    const gp = d.net.pins.filter((p) => p.role === 'gpio');
+    if (!gp.length) { add('error', 'dht-unconnected', `${ref(d)} isn't connected to a microcontroller GPIO, so no readings reach the board.`, [d.hole]); continue; }
+    if (gp.length > 1) continue; // gpio-short already reports this
+    noteGpio(gp[0], `DHT22 ${L.part.id} data`);
+    const pullups = layout.filter((x) => x.part.type === 'resistor').map((R) => {
+      const near = R.pins.find((p) => p.net === d.net), far = R.pins.find((p) => p !== near);
+      return near && far && far.net.sources.length ? { R, volts: Math.max(...far.net.sources.map((x) => x.volts)) } : null;
+    }).filter(Boolean);
+    const pullVolts = L.lib.onboardPullup ? (vdd.net.sources.length ? Math.max(...vdd.net.sources.map((x) => x.volts)) : null) : pullups.length ? Math.max(...pullups.map((x) => x.volts)) : null;
+    if (pullVolts > 3.6) {
+      add('error', 'dht-5v-data', `${L.part.id}'s DATA is pulled up to ${pullVolts} V ${L.lib.onboardPullup ? 'by the module\'s onboard pull-up, which goes to its VCC' : `through ${pullups.find((x) => x.volts === pullVolts).R.part.id}`}, but ${gp[0].part} ${gp[0].name} takes 3.3 V at most. ${L.lib.onboardPullup ? 'Power the module from 3.3 V.' : 'Take the pull-up to 3.3 V instead.'}`, [d.hole, gp[0].hole]);
+    } else if (!L.lib.onboardPullup && !pullups.length) {
+      add('warning', 'dht-no-pullup', `${ref(d)} has no pull-up resistor. Add one (4.7–10 kΩ) from DATA to 3.3 V; the microcontroller's internal pull-up is too weak for this bus.`, [d.hole]);
+    } else for (const { R } of pullups) {
+      const ohms = R.part.props.ohms;
+      if (ohms < 1000 || ohms > 20000) add('warning', 'dht-pullup-value', `${L.part.id}'s pull-up ${R.part.id} is ${ohms} Ω; 4.7–10 kΩ is usual.`, [d.hole, ...R.pins.map((p) => p.hole)]);
+    }
+    add('info', 'firmware', `${gp[0].part} reads ${L.part.id} DHT22 on GPIO${gp[0].gpio}: DHT dht(${gp[0].gpio}, DHT22); dht.begin(); (Adafruit DHT library). Read it at most every 2 s.`, [d.hole, gp[0].hole]);
   }
 
   // Catch risky/reserved GPIOs even when wired to passives or general circuits (not just I²C/UART/direct buttons).
@@ -1384,7 +1507,7 @@ export function boardInfo(design) {
     holes: 'Main holes are a1–j63: rows a–e are the top half, f–j the bottom half, with the centre gap between. Rails: T- (outer top), T+ (inner top), B+ (inner bottom), B- (outer bottom), numbered by column, e.g. T+5. Holes on board 2 take a prefix: 2:a12, 2:B-5.',
     connections: 'In each column, holes a–e connect, and f–j connect. Each rail is one connection along its length (split rails break in the middle). Separate boards are not connected unless wired.',
     wiring: 'add_wires ends can be a hole, a rail (T+, or 2:B- to pick a board; nearest free hole) or a part pin (U1.GPIO8, U2.SDA; a free hole in that pin\'s strip). Each hole holds one lead.',
-    layouts: 'ESP32 DevKitC boards cover the holes between their headers. On one board only one header stays reachable. new_design with boards: 2 gives two boards pushed together with the facing rails removed: put the first header (J1, or J2 on the classic ESP32) in row d or e of board 1 (rotation 0) and J3 lands in row a or b of board 2, leaving free holes on both sides. A power module needs a board with both rail pairs, so a joined pair is usually powered over USB.',
+    layouts: 'ESP32 DevKitC boards cover the holes between their headers. On one board only one header stays reachable. new_design with boards: 2 gives two boards pushed together with the facing rails removed: put the first header (J1, or J2 on the classic ESP32) in row d or e of board 1 (rotation 0) and J3 lands in row a or b of board 2, leaving free holes on both sides. A power module needs a board with both rail pairs, so a joined pair is usually powered over USB. A Raspberry Pi Pico is narrower (rows 0.7 in apart) and fits one board: pin 40 (VBUS) in row c, pins 1–20 land in row h, with rows a–b and i–j free.',
   };
 }
 export function listParts() {
@@ -1413,7 +1536,7 @@ export function buildView(design, extra = {}) {
     boards: layout.map((B) => ({ index: B.index, cols: B.cols, rails: B.rails, oy: B.oy, top: B.top, bottom: B.bottom, splitRails: B.splitRails })),
     holes: allHoles(design, layout).map((h) => [h.id, h.col, h.y]),
     parts: a.layout.map((L) => ({
-      id: L.part.id, type: L.part.type, kind: L.lib.kind, short: L.lib.short, at: L.part.at, to: L.part.to, rotation: L.part.rotation,
+      id: L.part.id, type: L.part.type, kind: L.lib.kind, short: L.lib.short, ...(L.lib.look ? { look: L.lib.look } : {}), at: L.part.at, to: L.part.to, rotation: L.part.rotation,
       props: L.part.props, propSpec: Object.fromEntries(Object.entries(L.lib.props || {}).filter(([, s]) => s.options).map(([k, s]) => [k, s.options])),
       body: L.body, overhang: L.overhang,
       pins: L.pins.map((p) => ({ key: p.key, label: p.label, name: p.name, role: p.role, hole: p.hole, net: p.net.index })),
