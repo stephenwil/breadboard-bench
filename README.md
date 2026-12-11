@@ -35,12 +35,22 @@ claude mcp add breadboard-bench -- node /absolute/path/to/breadboard-bench/src/s
 
 Then open the viewer at <http://127.0.0.1:5178/>. If you're not sure of the address, ask Claude for the viewer link.
 
+**As a long-running HTTP server** (for example on another machine on your Tailscale network): run it yourself with `BREADBOARD_TRANSPORT=http`, and point any number of Claude Code sessions, on any machine, at its `/mcp` URL. They all edit the same design, and the viewer is on the same port.
+
+```sh
+BREADBOARD_TRANSPORT=http BREADBOARD_HOST=100.x.y.z BREADBOARD_PORT=5190 BREADBOARD_TOKEN=change-me node src/server.js
+claude mcp add --transport http breadboard-bench http://100.x.y.z:5190/mcp --header "Authorization: Bearer change-me"
+```
+
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `BREADBOARD_PORT` | `5178` | Viewer port. If it's busy, the server tries the next 10 |
 | `BREADBOARD_HOST` | `127.0.0.1` | Set to `0.0.0.0` to reach the viewer from your LAN. Anyone who can reach it can edit the board, so only do this on a trusted network |
 | `BREADBOARD_DESIGN` | `~/.breadboard-bench/sessions/<session id>.json` in Claude Code, `~/.breadboard-bench/design.json` otherwise | Where the design is saved. Each Claude Code session gets its own file and starts with an empty design, so sessions don't overwrite each other; use `open_design` to bring in older work. Claude Desktop has no session id and keeps using `design.json` (a design at the old `~/.breadboard-mcp/design.json` is loaded if that file doesn't exist yet). Setting this variable overrides all of that, and two servers pointed at one file share it. If another process changes the file under a running server, the next edit is refused with "Another session changed this design" after the server reloads it, so nothing is overwritten. Check it with `get_design` and repeat the edit. If the file was unreadable, a copy is kept next to it as `<file>.bad-<time>` before the repeat overwrites it |
 | `BREADBOARD_DESIGNS_DIR` | `~/.breadboard-bench/designs` | Folder for named designs saved with `save_design`. Point it at a folder in a repo to commit them |
+| `BREADBOARD_TRANSPORT` | `stdio` | `http` serves MCP (Streamable HTTP) at `/mcp` on the viewer's port instead of over stdin/stdout. The port is then fixed: if it's busy the server exits rather than moving to the next one. Without a session id it uses `design.json` unless `BREADBOARD_DESIGN` is set |
+| `BREADBOARD_TOKEN` | unset | In http mode, require `Authorization: Bearer <token>` on `/mcp`. The viewer itself stays open to anyone who can reach the port |
+| `BREADBOARD_ALLOWED_HOSTS` | unset | In http mode, extra hostnames `/mcp` answers to, comma-separated (for example a Tailscale MagicDNS name). IP addresses, `localhost` and the machine's own name are always allowed; other names are refused to block DNS-rebinding attacks from web pages |
 
 ## Boards
 
