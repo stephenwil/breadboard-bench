@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-// Breadboard Bench MCP server: Claude edits a breadboard design through MCP tools over stdio,
-// and you watch and edit it in a browser. stdout belongs to MCP, so logging goes to stderr.
+// Breadboard Bench MCP server: Claude edits a breadboard design through MCP tools over stdio (or, with
+// BREADBOARD_TRANSPORT=http, over Streamable HTTP at /mcp on the viewer's port), and you watch and edit it in
+// a browser. stdout belongs to MCP in stdio mode, so logging goes to stderr.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -13,6 +16,9 @@ import * as M from './model.js';
 import * as store from './designs.js';
 import * as R from './render.js';
 
+// The SDK's HTTP transport uses the Web Crypto global, which Node 18 only has behind a flag.
+if (!globalThis.crypto) globalThis.crypto = crypto.webcrypto;
+
 const DESIGNS_DIR = process.env.BREADBOARD_DESIGNS_DIR || path.join(os.homedir(), '.breadboard-bench', 'designs');
 // One design file per Claude Code session (see designPathFor); BREADBOARD_DESIGN overrides it.
 const { file: DESIGN_PATH, kind: DESIGN_KIND } = store.designPathFor(process.env, os.homedir());
@@ -21,6 +27,12 @@ const DESIGN_LABEL = store.designLabel(DESIGN_PATH, DESIGN_KIND);
 const LEGACY_DESIGN_PATH = path.join(os.homedir(), '.breadboard-mcp', 'design.json');
 const HOST = process.env.BREADBOARD_HOST || '127.0.0.1';
 const PORT = Number(process.env.BREADBOARD_PORT || 5178);
+// stdio (default): Claude Code starts this process and talks to it over stdin/stdout.
+// http: a long-running server; MCP clients connect to http://HOST:PORT/mcp, so the port must not drift.
+const TRANSPORT = (process.env.BREADBOARD_TRANSPORT || 'stdio').toLowerCase();
+if (TRANSPORT !== 'stdio' && TRANSPORT !== 'http') { console.error(`[breadboard-bench] BREADBOARD_TRANSPORT must be stdio or http, not "${TRANSPORT}"`); process.exit(2); }
+// Optional shared secret for /mcp in http mode: clients send "Authorization: Bearer <token>".
+const TOKEN = process.env.BREADBOARD_TOKEN || '';
 const HISTORY = 100;
 const log = (...a) => console.error('[breadboard-bench]', ...a);
 
@@ -241,21 +253,102 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (TRANSPORT === 'http' && url.pathname === '/mcp') {
+    handleMcp(req, res).catch((e) => { log('MCP request failed:', e); if (!res.headersSent) mcpError(res, 500, 'Internal error.'); else res.end(); });
+    return;
+  }
   res.writeHead(404); res.end('Not found');
 });
+
+// ---------- MCP over HTTP (BREADBOARD_TRANSPORT=http) ----------
+// Streamable HTTP with one McpServer per client session; every session edits the same design, like two stdio
+// servers sharing a file but without the reload dance. Sessions idle for an hour are closed.
+const sessions = new Map(); // session id -> { transport, lastSeen }
+const SESSION_IDLE_MS = 60 * 60 * 1000;
+const EXTRA_HOSTS = (process.env.BREADBOARD_ALLOWED_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+function mcpError(res, code, message) {
+  res.writeHead(code, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message }, id: null }));
+}
+// DNS-rebinding guard: a hostile web page can only aim a browser at us through a hostname it controls, so accept
+// IP literals, localhost, this machine's name and BREADBOARD_ALLOWED_HOSTS (e.g. a Tailscale MagicDNS name).
+function hostAllowed(hostHeader) {
+  let name;
+  try { name = new URL(`http://${hostHeader}`).hostname.toLowerCase(); } catch { return false; }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(name) || name.startsWith('[')) return true;
+  return name === 'localhost' || name === os.hostname().toLowerCase() || EXTRA_HOSTS.includes(name);
+}
+function tokenOk(header) {
+  if (!TOKEN) return true;
+  const got = Buffer.from(String(header || '')), want = Buffer.from(`Bearer ${TOKEN}`);
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+}
+function readBody(req, limit = 8e6) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > limit) { reject(new Error('Request body too large.')); req.destroy(); } });
+    req.on('end', () => resolve(body));
+    req.on('error', reject);
+  });
+}
+async function handleMcp(req, res) {
+  if (!hostAllowed(req.headers.host)) return mcpError(res, 403, `Host "${req.headers.host}" is not allowed; add it to BREADBOARD_ALLOWED_HOSTS.`);
+  if (req.headers.origin) {
+    let originHost = null;
+    try { originHost = new URL(req.headers.origin).host; } catch { /* malformed */ }
+    if (originHost !== req.headers.host) return mcpError(res, 403, 'Cross-origin requests are not allowed.');
+  }
+  if (!tokenOk(req.headers.authorization)) return mcpError(res, 401, 'Missing or wrong bearer token (BREADBOARD_TOKEN).');
+  let body;
+  if (req.method === 'POST') {
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return mcpError(res, 400, e.message === 'Request body too large.' ? e.message : 'Request body is not valid JSON.'); }
+  }
+  const id = req.headers['mcp-session-id'];
+  let entry = id ? sessions.get(id) : undefined;
+  if (!entry) {
+    // 404 for a session we don't know tells the client to start a new one (MCP spec), e.g. after a restart.
+    if (id) return mcpError(res, 404, 'Unknown or expired session.');
+    if (req.method !== 'POST' || !isInitializeRequest(body)) return mcpError(res, 400, 'No session yet: send an initialize request first.');
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => crypto.randomUUID(),
+      onsessioninitialized: (sid) => { sessions.set(sid, entry); log('MCP session opened', sid); },
+    });
+    entry = { transport, lastSeen: Date.now() };
+    transport.onclose = () => { if (transport.sessionId && sessions.delete(transport.sessionId)) log('MCP session closed', transport.sessionId); };
+    await createMcp().connect(transport);
+  }
+  entry.lastSeen = Date.now();
+  await entry.transport.handleRequest(req, res, body);
+}
+if (TRANSPORT === 'http') {
+  setInterval(() => {
+    const cutoff = Date.now() - SESSION_IDLE_MS;
+    for (const { transport, lastSeen } of [...sessions.values()]) if (lastSeen < cutoff) transport.close().catch(() => {});
+  }, 10 * 60 * 1000).unref();
+}
 setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 25000).unref();
 function listen(port, triesLeft) {
   server.once('error', (e) => {
     if (e.code === 'EADDRINUSE' && triesLeft > 0) return listen(port + 1, triesLeft - 1);
     log('viewer could not start:', e.message);
+    // In http mode the port is the MCP endpoint too; without it the server is useless.
+    if (TRANSPORT === 'http') process.exit(1);
   });
   server.listen(port, HOST);
 }
 // One listener, not one per listen() call: a failed attempt's callback would otherwise fire when a later port binds.
-server.once('listening', () => { viewUrl = `http://${HOST === '0.0.0.0' ? os.hostname() : HOST}:${server.address().port}/`; log('viewer at', viewUrl); });
-listen(PORT, 10);
+server.once('listening', () => {
+  viewUrl = `http://${HOST === '0.0.0.0' ? os.hostname() : HOST}:${server.address().port}/`;
+  log('viewer at', viewUrl);
+  if (TRANSPORT === 'http') log(`MCP endpoint at ${viewUrl}mcp${TOKEN ? ' (bearer token required)' : ''}`);
+});
+// stdio servers hop to the next free port; an http server's clients are configured with a fixed URL, so it doesn't.
+listen(PORT, TRANSPORT === 'http' ? 0 : 10);
 
 // ---------- MCP tools ----------
+// A factory because an McpServer serves one transport: stdio makes one, http makes one per client session.
+// The design and its history are module state, so every instance edits the same board.
+function createMcp() {
 const mcp = new McpServer(
   { name: 'breadboard-bench', version: '0.3.0' },
   {
@@ -567,5 +660,8 @@ mcp.registerPrompt(
   }),
 );
 
-await mcp.connect(new StdioServerTransport());
-log('MCP server ready; design file', DESIGN_PATH);
+return mcp;
+}
+
+if (TRANSPORT === 'stdio') await createMcp().connect(new StdioServerTransport());
+log(`MCP server ready (${TRANSPORT}); design file`, DESIGN_PATH);
